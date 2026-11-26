@@ -8,8 +8,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { FolderOpen } from "lucide-react";
-import rustyDark from "../../../../../../assets/rusty-logo-dark.svg?no-inline";
-import rustyLight from "../../../../../../assets/rusty-logo-light.svg?no-inline";
+import { RustyWordmark } from "./rusty-wordmark";
 
 export function WorkspaceEmpty({
   theme,
@@ -25,13 +24,7 @@ export function WorkspaceEmpty({
   return (
     <Empty>
       <EmptyHeader className="w-full max-w-md items-start text-left">
-        <img
-          src={theme === "dark" ? rustyDark : rustyLight}
-          width={160}
-          height={55}
-          alt="Rusty"
-          className="mb-4 h-auto w-40 max-w-full"
-        />
+        <RustyWordmark theme={theme} />
         <div className="flex items-start gap-3 text-left">
           <EmptyMedia variant="icon" className="relative top-2">
             <FolderOpen aria-hidden="true" />

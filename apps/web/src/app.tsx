@@ -29,7 +29,9 @@ export function App() {
     toggleWordWrap: () => session.setWordWrap((current) => !current),
   });
 
-  if (!capabilities.folder && !capabilities.open) return <UnsupportedBrowser />;
+  if (!capabilities.folder && !capabilities.open) {
+    return <UnsupportedBrowser theme={theme.theme} />;
+  }
 
   const emptyProps = {
     theme: theme.theme,
