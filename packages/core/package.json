@@ -1,0 +1,10 @@
+{
+  "name": "@rusty/core",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "build": "node scripts/build-wasm.mjs",
+    "test": "cargo test --locked --manifest-path engine/Cargo.toml && node --experimental-strip-types --test tests/workspace.test.mjs"
+  }
+}

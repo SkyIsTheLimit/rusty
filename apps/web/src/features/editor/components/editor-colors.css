@@ -1,0 +1,67 @@
+.rusty-editor .cm-editor {
+  color: var(--foreground);
+  background-color: var(--background);
+}
+
+.rusty-editor .cm-editor :is(.cm-cursor, .cm-dropCursor) {
+  border-left-color: var(--foreground);
+}
+
+.rusty-editor .cm-editor .cm-gutters {
+  color: var(--muted-foreground);
+  background-color: var(--card);
+  border-inline-end: 1px solid var(--border);
+}
+
+.rusty-editor .cm-editor .cm-activeLine,
+.rusty-editor .cm-editor .cm-activeLineGutter {
+  background-color: var(--editor-active-line, var(--accent));
+}
+
+.rusty-editor .cm-editor .cm-activeLineGutter {
+  color: var(--editor-active-line-foreground, var(--accent-foreground));
+}
+
+.rusty-editor .cm-editor .cm-selectionBackground,
+.rusty-editor .cm-editor .cm-content ::selection {
+  background-color: color-mix(in oklch, var(--primary) 22%, transparent);
+}
+
+.rusty-editor
+  .cm-editor.cm-focused
+  > .cm-scroller
+  > .cm-selectionLayer
+  .cm-selectionBackground {
+  background-color: color-mix(in oklch, var(--primary) 32%, transparent);
+}
+
+.rusty-editor
+  .cm-editor
+  :is(.cm-searchMatch, .cm-selectionMatch, .cm-matchingBracket) {
+  background-color: color-mix(in oklch, var(--primary) 16%, transparent);
+}
+
+.rusty-editor
+  .cm-editor
+  :is(.cm-searchMatch-selected, .cm-selectionMatch-main) {
+  background-color: color-mix(in oklch, var(--primary) 32%, transparent);
+}
+
+.rusty-editor .cm-editor .cm-specialChar {
+  color: var(--destructive);
+}
+
+.rusty-editor .cm-editor.cm-focused .cm-nonmatchingBracket {
+  background-color: color-mix(in oklch, var(--destructive) 25%, transparent);
+}
+
+.rusty-editor .cm-editor :is(.cm-panels, .cm-tooltip, .cm-foldPlaceholder) {
+  color: var(--popover-foreground);
+  background-color: var(--popover);
+  border-color: var(--border);
+}
+
+.rusty-editor .cm-editor .cm-tooltip-autocomplete ul li[aria-selected="true"] {
+  color: var(--accent-foreground);
+  background-color: var(--accent);
+}

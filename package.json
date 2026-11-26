@@ -1,0 +1,27 @@
+{
+  "name": "rusty",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.6.0",
+  "scripts": {
+    "wasm": "pnpm --filter @rusty/core build",
+    "dev": "pnpm wasm && pnpm --filter @rusty/web dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm --filter @rusty/web typecheck",
+    "preview": "pnpm --filter @rusty/web preview",
+    "test:browser": "pnpm --filter @rusty/web test:browser",
+    "test:editor": "pnpm --filter @rusty/web test:editor",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test:search": "pnpm --filter @rusty/web test:search",
+    "test:markdown": "pnpm --filter @rusty/web test:markdown",
+    "test:tabs": "pnpm --filter @rusty/web test:tabs",
+    "test:restore": "pnpm --filter @rusty/web test:restore",
+    "bench:editor": "pnpm --filter @rusty/web bench:editor",
+    "test": "pnpm --filter @rusty/core test && pnpm test:browser && pnpm test:editor && pnpm test:search && pnpm test:restore && pnpm test:markdown && pnpm test:tabs",
+    "lint": "pnpm --filter @rusty/web lint"
+  },
+  "devDependencies": {
+    "prettier": "3.6.2"
+  }
+}

@@ -1,0 +1,7 @@
+**/routeTree.gen.ts
+**/src/generated/
+**/target/
+**/dist/
+**/.cloudflare/
+**/.tanstack/
+pnpm-lock.yaml
