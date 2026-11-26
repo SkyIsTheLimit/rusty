@@ -17,8 +17,9 @@
     "test:markdown": "pnpm --filter @rusty/web test:markdown",
     "test:tabs": "pnpm --filter @rusty/web test:tabs",
     "test:restore": "pnpm --filter @rusty/web test:restore",
+    "test:drop": "pnpm --filter @rusty/web test:drop",
     "bench:editor": "pnpm --filter @rusty/web bench:editor",
-    "test": "pnpm --filter @rusty/core test && pnpm test:browser && pnpm test:editor && pnpm test:search && pnpm test:restore && pnpm test:markdown && pnpm test:tabs",
+    "test": "pnpm --filter @rusty/core test && pnpm test:browser && pnpm test:editor && pnpm test:search && pnpm test:restore && pnpm test:markdown && pnpm test:tabs && pnpm test:drop",
     "lint": "pnpm --filter @rusty/web lint"
   },
   "devDependencies": {

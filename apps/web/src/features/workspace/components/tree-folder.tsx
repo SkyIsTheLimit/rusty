@@ -2,28 +2,38 @@ import { notifyError } from "@/lib/notify-error";
 import { Button } from "@/components/ui/button";
 import { ChevronDown, ChevronRight, Folder, FolderOpen } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { type FolderEntry, type WorkspaceEntry } from "@rusty/core";
+import type { FolderEntry } from "@rusty/core";
+import type { HighlightRange } from "../utils/path-highlights";
+import { FolderEntries, type TreeEntry } from "./folder-entries-context";
+import { TreeEntryName } from "./tree-entry-name";
 
 export function TreeFolder({
   entry,
-  list,
-  renderChildren,
+  loadChildren,
+  filtered,
+  highlights,
+  ignored,
+  children,
 }: {
-  entry: FolderEntry;
-  list: (entry: FolderEntry) => Promise<WorkspaceEntry[]>;
-  renderChildren: (entries: WorkspaceEntry[]) => ReactNode;
+  entry: Pick<FolderEntry, "name" | "path">;
+  loadChildren?: () => Promise<TreeEntry[]>;
+  filtered?: TreeEntry[];
+  highlights?: HighlightRange[];
+  ignored: boolean;
+  children: ReactNode;
 }) {
-  const [expanded, setExpanded] = useState(false);
-  const [children, setChildren] = useState<WorkspaceEntry[]>();
+  const [expanded, setExpanded] = useState(Boolean(filtered));
+  const [loadedEntries, setLoadedEntries] = useState<TreeEntry[]>();
+  const visibleChildren = filtered ?? loadedEntries;
   const [loading, setLoading] = useState(false);
 
   async function toggle() {
     const next = !expanded;
     setExpanded(next);
-    if (!next || children || loading) return;
+    if (!next || !loadChildren || loadedEntries || loading) return;
     setLoading(true);
     try {
-      setChildren(await list(entry));
+      setLoadedEntries(await loadChildren());
     } catch (error) {
       notifyError(error, "Cannot read folder.");
       setExpanded(false);
@@ -44,6 +54,7 @@ export function TreeFolder({
         aria-expanded={expanded}
         className="h-7 w-full justify-start gap-1.5 rounded-sm px-1.5 font-normal aria-expanded:bg-transparent aria-expanded:hover:bg-muted"
         title={entry.path}
+        aria-label={entry.name}
         onClick={() => void toggle()}
       >
         <Chevron
@@ -55,15 +66,20 @@ export function TreeFolder({
           aria-hidden="true"
           className="shrink-0 text-muted-foreground"
         />
-        <span className="truncate">{entry.name}</span>
+        <TreeEntryName
+          name={entry.name}
+          path={entry.path}
+          ignored={ignored}
+          ranges={highlights}
+        />
       </Button>
       <div hidden={!expanded}>
         {loading ? (
           <small className="ml-8 text-muted-foreground" role="status">
             Loading…
           </small>
-        ) : children?.length ? (
-          renderChildren(children)
+        ) : visibleChildren?.length ? (
+          <FolderEntries value={visibleChildren}>{children}</FolderEntries>
         ) : (
           <small className="ml-8 text-muted-foreground">Empty</small>
         )}

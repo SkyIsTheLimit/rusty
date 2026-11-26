@@ -11,7 +11,8 @@ const server = await staticPreview(4178);
 let browser;
 try {
   browser = await chromium.launch({ executablePath, headless: true });
-  const page = await browser.newPage();
+  const context = await browser.newContext();
+  const page = await context.newPage();
   const errors = [],
     operations = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -20,6 +21,19 @@ try {
   );
   // Stub only the native OS dialog selection; directory/file handles and reads/writes are genuine OPFS.
   await page.addInitScript(() => {
+    const postMessage = Worker.prototype.postMessage;
+    window.fileFilterQueries = [];
+    Worker.prototype.postMessage = function (data, ...options) {
+      if (data?.kind === "start" && data.mode === "files") {
+        window.fileFilterQueries.push(data.query);
+        if (window.holdFileFilter) {
+          window.finishFileFilter = () =>
+            postMessage.call(this, data, ...options);
+          return;
+        }
+      }
+      return postMessage.call(this, data, ...options);
+    };
     window.showDirectoryPicker = async ({ mode }) => {
       if (window.abortTestPicker)
         throw new DOMException("Canceled", "AbortError");
@@ -213,11 +227,122 @@ try {
 
   await setTheme("Dark");
   assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
-  await page.getByRole("button", { name: "Find file", exact: true }).click();
-  search = page.getByRole("complementary", { name: "Find file" });
-  await search.getByRole("searchbox").fill("peer");
-  await search.getByRole("button", { name: "peer.md", exact: true }).click();
-  assert.equal(await search.count(), 0);
+  const filterButton = tree.getByRole("button", {
+    name: "Find file",
+    exact: true,
+  });
+  await filterButton.click();
+  const fileFilter = tree.getByRole("searchbox", { name: "Filter files" });
+  await fileFilter.waitFor();
+  assert.equal(
+    await fileFilter.evaluate((input) => document.activeElement === input),
+    true,
+  );
+  assert.equal(await filterButton.getAttribute("aria-expanded"), "true");
+  assert.equal(
+    await page
+      .getByRole("complementary", { name: "Find file", exact: true })
+      .count(),
+    0,
+  );
+
+  const spinner = tree.getByRole("status", { name: "Searching files" });
+  const clearFilter = tree.getByRole("button", { name: "Clear file filter" });
+  const nativeResult = tree.getByRole("button", {
+    name: "native.txt",
+    exact: true,
+  });
+  await page.evaluate(() => {
+    window.holdFileFilter = true;
+  });
+  await fileFilter.fill("NATIVE");
+  await spinner.waitFor();
+  const spinnerBox = await spinner.boundingBox();
+  const clearBox = await clearFilter.boundingBox();
+  const inputBox = await fileFilter.boundingBox();
+  assert(spinnerBox.x + spinnerBox.width < clearBox.x);
+  assert(
+    spinnerBox.x >= inputBox.x &&
+      clearBox.x + clearBox.width <= inputBox.x + inputBox.width,
+  );
+  assert.equal(
+    await tree.getByRole("button", { name: "peer.md", exact: true }).count(),
+    1,
+  );
+  await page.waitForFunction(
+    () => typeof window.finishFileFilter === "function",
+  );
+  await page.evaluate(() => {
+    window.holdFileFilter = false;
+    window.finishFileFilter();
+    delete window.finishFileFilter;
+  });
+  await spinner.waitFor({ state: "hidden" });
+  await nativeResult.locator("mark").waitFor();
+  for (const name of ["src", "nested"]) {
+    assert.equal(
+      await tree
+        .getByRole("button", { name, exact: true })
+        .getAttribute("aria-expanded"),
+      "true",
+    );
+  }
+  assert.equal(
+    await tree.getByRole("button", { name: "peer.md", exact: true }).count(),
+    0,
+  );
+  assert.equal(await nativeResult.locator("mark").innerText(), "native");
+  assert.equal(
+    await nativeResult
+      .locator("mark")
+      .evaluate((mark) => getComputedStyle(mark).backgroundColor),
+    "rgb(250, 204, 21)",
+  );
+  assert.equal(
+    await tree
+      .getByRole("button", { name: "nested", exact: true })
+      .locator("mark")
+      .count(),
+    0,
+  );
+  await fileFilter.fill("  nAtIvE  ");
+  assert.equal(await fileFilter.getAttribute("aria-busy"), "false");
+  await fileFilter.fill("TED/NAT");
+  const nestedResult = tree.getByRole("button", {
+    name: "nested",
+    exact: true,
+  });
+  await nestedResult.locator("mark").waitFor();
+  assert.equal(await nestedResult.locator("mark").innerText(), "ted");
+  assert.equal(await nativeResult.locator("mark").innerText(), "nat");
+  await fileFilter.fill("native");
+  await nativeResult.locator("mark").waitFor();
+  assert.equal(await fileFilter.getAttribute("aria-busy"), "false");
+  assert.deepEqual(await page.evaluate(() => window.fileFilterQueries), [
+    "native",
+    "ted/nat",
+  ]);
+  await fileFilter.fill("zz-no-such-file");
+  await tree.getByText("No matching files", { exact: true }).waitFor();
+  assert.equal(
+    await tree.getByRole("button", { name: "native.txt", exact: true }).count(),
+    0,
+  );
+  await fileFilter.fill("peer");
+  await tree.getByRole("button", { name: "peer.md", exact: true }).click();
+  await editor.getByText("needle on disk", { exact: true }).waitFor();
+  await clearFilter.click();
+  assert.equal(await fileFilter.inputValue(), "");
+  await tree.getByRole("button", { name: "native.txt", exact: true }).waitFor();
+  await fileFilter.press("Escape");
+  await fileFilter.waitFor({ state: "hidden" });
+  assert.equal(await filterButton.getAttribute("aria-expanded"), "false");
+  assert.equal(
+    await filterButton.evaluate((button) => document.activeElement === button),
+    true,
+  );
+  await tree.getByRole("button", { name: "native.txt", exact: true }).waitFor();
+  assert.equal(await tree.locator("mark").count(), 0);
   await page
     .getByRole("navigation", { name: "Open files" })
     .getByRole("button", { name: /native\.txt •/ })
@@ -343,12 +468,127 @@ try {
     const root = await navigator.storage.getDirectory();
     await root.getFileHandle("external-new.md", { create: true });
   });
-  await tree.getByRole("button", { name: "Refresh files" }).click();
+  await tree.getByRole("button", { name: "Explorer actions" }).click();
+  const explorerActions = page.getByRole("menu", { name: "Explorer actions" });
+  await explorerActions
+    .getByRole("menuitem", { name: "Refresh Files", exact: true })
+    .click();
   await tree
     .getByRole("button", { name: "external-new.md", exact: true })
     .waitFor();
   await editor.getByText("still mine", { exact: true }).waitFor();
   assert.equal(await dirtyTab.isVisible(), true);
+  await page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const write = async (dir, name, text) => {
+      const handle = await dir.getFileHandle(name, { create: true });
+      const stream = await handle.createWritable();
+      await stream.write(text);
+      await stream.close();
+    };
+    await write(
+      root,
+      ".gitignore",
+      "*.cache\n!keep.cache\nignored/\nzzz-ignored/\n.hidden-log\nrules/*.txt\n",
+    );
+    await write(root, "hide.cache", "");
+    await write(root, "keep.cache", "");
+    await write(root, ".hidden-log", "");
+    await root.getDirectoryHandle("aaa-folder", { create: true });
+    await root.getDirectoryHandle("zzz-ignored", { create: true });
+    const hidden = await root.getDirectoryHandle(".settings", { create: true });
+    await write(hidden, "prefs.txt", "");
+    const ignored = await root.getDirectoryHandle("ignored", { create: true });
+    await write(ignored, ".gitignore", "!child.txt\n");
+    await write(ignored, "child.txt", "");
+    const rules = await root.getDirectoryHandle("rules", { create: true });
+    await write(rules, ".gitignore", "!kept.txt\n");
+    await write(rules, "kept.txt", "");
+    await write(rules, "omit.txt", "");
+  });
+  async function assertShade(name, percentage) {
+    const item = tree.getByRole("button", { name, exact: true });
+    await item
+      .locator(`span[class~="text-foreground/${percentage}"]`)
+      .waitFor();
+  }
+  const actions = tree.getByRole("button", { name: "Explorer actions" });
+  const respectIgnore = explorerActions.getByRole("menuitemcheckbox", {
+    name: "Respect .gitignore",
+  });
+  await actions.click();
+  assert.equal(await respectIgnore.getAttribute("aria-checked"), "true");
+  assert.equal(await explorerActions.getByRole("separator").count(), 1);
+  await explorerActions
+    .getByRole("menuitem", { name: "Refresh Files", exact: true })
+    .click();
+  await assertShade("hide.cache", 25);
+  await assertShade("keep.cache", 75);
+  await assertShade(".settings", 50);
+  await assertShade("ignored", 25);
+  await assertShade(".hidden-log", 25);
+  const rootOrder = () =>
+    tree
+      .locator(":scope > div > ul > li > button")
+      .evaluateAll((buttons) =>
+        buttons.map((button) => button.getAttribute("aria-label")),
+      );
+  const names = await rootOrder();
+  for (const [a, b] of [
+    [".settings", "ignored"],
+    ["ignored", "zzz-ignored"],
+    ["zzz-ignored", "aaa-folder"],
+    ["src", ".gitignore"],
+    [".hidden-log", "hide.cache"],
+    ["hide.cache", "external-new.md"],
+    ["external-new.md", "keep.cache"],
+  ]) {
+    assert(
+      names.includes(a) &&
+        names.includes(b) &&
+        names.indexOf(a) < names.indexOf(b),
+      `${a} should precede ${b}: ${names}`,
+    );
+  }
+  for (const name of [".settings", "ignored", "rules"]) {
+    await tree.getByRole("button", { name, exact: true }).click();
+  }
+  await assertShade("prefs.txt", 50);
+  await assertShade("child.txt", 25);
+  await assertShade("kept.txt", 75);
+  await assertShade("omit.txt", 25);
+
+  await filterButton.click();
+  await fileFilter.fill("ignored/child");
+  await assertShade("child.txt", 25);
+  await actions.click();
+  await respectIgnore.click();
+  await assertShade("child.txt", 75);
+  await page.waitForFunction(
+    () => localStorage.getItem("rusty.respectGitignore") === "false",
+  );
+  await fileFilter.press("Escape");
+  const withoutIgnore = await rootOrder();
+  assert(
+    withoutIgnore.indexOf("aaa-folder") < withoutIgnore.indexOf("zzz-ignored"),
+  );
+  assert(
+    withoutIgnore.indexOf("external-new.md") <
+      withoutIgnore.indexOf("hide.cache"),
+  );
+  await assertShade("prefs.txt", 50);
+  await assertShade("hide.cache", 75);
+
+  const reloaded = await context.newPage();
+  await reloaded.goto(base);
+  await reloaded.getByRole("button", { name: "Explorer actions" }).click();
+  assert.equal(
+    await reloaded
+      .getByRole("menuitemcheckbox", { name: "Respect .gitignore" })
+      .getAttribute("aria-checked"),
+    "false",
+  );
+  await reloaded.close();
   assert.deepEqual(errors, []);
   assert(
     operations.every(
@@ -381,7 +621,7 @@ try {
   assert(Math.abs(centered.x + centered.width / 2 - 195) < 2);
   assert(Math.abs(centered.y + centered.height / 2 - 422) < 32);
   console.log(
-    "Editor smoke: native-only OPFS editing, themes, both search shortcuts, workspace disk/draft results and jump, file lookup, cancel, BOM/CRLF save and conflict guard, unsupported state, no uploads. OS chooser stubbed.",
+    "Editor smoke: native-only OPFS editing, themes, both search shortcuts, workspace disk/draft results and jump, recursive live Explorer filter, persisted .gitignore styling and ordering, cancel, BOM/CRLF save and conflict guard, unsupported state, no uploads. OS chooser stubbed.",
   );
 } finally {
   await browser?.close();

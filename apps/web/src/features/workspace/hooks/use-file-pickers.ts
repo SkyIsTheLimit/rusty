@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { openWorkspace, type FileEntry, type Workspace } from "@rusty/core";
 import { fileEntryForHandle, pickFile } from "../utils/file-picker";
-import { canOpenNativeFolder, openNativeFolder } from "../utils/folder";
-import { resolveTabs, tabSnapshot } from "../utils/tab-session";
+import { openNativeFolder } from "../utils/folder";
+import { resolveTabs } from "../utils/tab-session";
 import { handlePermission, type RecentEntry } from "../utils/recent-workspace";
 import { useRecentWorkspace } from "./use-recent-workspace";
+import { droppedHandle } from "../utils/dropped-handle";
+import type { ErrorAction } from "@/lib/notify-error";
+import { useWorkspaceSession, type RestoreTabs } from "./use-workspace-session";
 
 export function useFilePickers({
   workspace,
@@ -20,105 +23,126 @@ export function useFilePickers({
   workspace?: Workspace;
   opened: FileEntry[];
   selected: string;
-  restoreTabs: (
-    entries: FileEntry[],
-    preferred: string,
-    target: Workspace | undefined,
-    isCurrent: () => boolean,
-    beforeApply: () => void,
-  ) => Promise<boolean>;
+  restoreTabs: RestoreTabs;
   open: (entry: FileEntry) => Promise<boolean>;
   replace: (workspace?: Workspace) => void;
   beginReplace: (action?: string) => (() => boolean) | undefined;
-  report: (error: unknown, fallback: string) => void;
+  report: (error: unknown, fallback: string, action?: ErrorAction) => void;
   refresh: () => void;
 }) {
+  const chooseLatest = useRef(choose);
+  chooseLatest.current = choose;
   const pending = useRef(false);
   const [picking, setPicking] = useState(false);
-  const { recent, load, remember, forget, closeFolder, writeTabs } =
+  const { recent, load, remember, forget, clear, closeFolder, writeTabs } =
     useRecentWorkspace();
-  const latest = useRef({ workspace, opened, replace, load, restoreTabs });
-  latest.current = { workspace, opened, replace, load, restoreTabs };
+  const replacementGuard = useRef(beginReplace);
+  replacementGuard.current = beginReplace;
   const interaction = useRef(0);
-  const saved = useRef<
-    { workspace?: Workspace; opened: FileEntry[]; selected: string } | undefined
-  >(undefined);
+  useWorkspaceSession({
+    workspace,
+    opened,
+    selected,
+    replace,
+    restoreTabs,
+    interaction,
+    load,
+    writeTabs,
+  });
 
-  useEffect(() => {
-    const previous = saved.current;
-    if (!previous && !workspace && opened.length === 0) return;
-    if (
-      previous?.workspace === workspace &&
-      previous?.selected === selected &&
-      previous.opened.length === opened.length &&
-      previous.opened.every((entry, index) => entry === opened[index])
-    )
-      return;
-    saved.current = { workspace, opened, selected };
-    writeTabs(tabSnapshot(opened, selected), Boolean(workspace));
-  }, [workspace, opened, selected, writeTabs]);
-
-  useEffect(() => {
-    let cancelled = false;
-    const canRestore = () =>
-      !cancelled &&
-      interaction.current === 0 &&
-      !latest.current.workspace &&
-      latest.current.opened.length === 0;
-
-    async function restore() {
-      const history = await latest.current.load();
-      const handle = history.entries.find(
+  async function adoptFolder(
+    next: Workspace,
+    canReplace: () => boolean,
+    recoverTabs: boolean,
+  ) {
+    let adopted = false;
+    try {
+      // A dropped folder is a fresh workspace; picker selections may restore tabs.
+      const history = recoverTabs ? await load() : undefined;
+      const savedRoot = history?.entries.find(
         ({ id }) => id === history.activeFolder,
       )?.handle;
-      if (!canRestore()) return;
-      let next: Workspace | undefined;
-      let adopted = false;
-      try {
-        if (
-          handle?.kind === "directory" &&
-          canOpenNativeFolder() &&
-          (await handlePermission(handle, "queryPermission")?.catch(
-            () => undefined,
-          )) === "granted" &&
-          canRestore()
-        )
-          next = await openWorkspace(handle).catch(() => undefined);
-
-        const entries = await resolveTabs(history.tabs, next, canRestore);
-        await latest.current.restoreTabs(
-          entries,
-          history.tabs?.selected ?? "",
-          next,
-          canRestore,
-          () => {
-            latest.current.replace(next);
-            adopted = true;
-          },
+      const savedTabs =
+        savedRoot?.kind === "directory" &&
+        !workspace &&
+        (await savedRoot.isSameEntry(next.root).catch(() => false))
+          ? history?.tabs
+          : undefined;
+      const entries = await resolveTabs(savedTabs, next, canReplace);
+      const applied = await restoreTabs(
+        entries,
+        savedTabs?.selected ?? "",
+        next,
+        canReplace,
+        () => {
+          replace(next);
+          adopted = true;
+        },
+      );
+      if (applied) remember(next.root, savedTabs);
+      else
+        report(
+          new Error(
+            "The current workspace changed while opening another folder. It is still open.",
+          ),
+          "",
         );
-      } finally {
-        if (!adopted) next?.dispose();
-      }
+    } finally {
+      if (!adopted) next.dispose();
     }
+  }
 
-    // A stale handle or unavailable storage must not prevent opening fresh items.
-    void restore().catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  async function openFile(
+    entry: FileEntry | undefined,
+    source: "recent" | "new" | "open",
+  ) {
+    if (!entry) return;
+    // Detect missing recent files before the editor handles the error.
+    if (source === "recent") await entry.handle.getFile();
+    if (!(await open(entry))) return;
+    if (source === "new" && !entry.path.startsWith("/")) refresh();
+  }
 
-  async function choose(choice: "folder" | "open" | "new" | RecentEntry) {
+  async function choose(
+    choice:
+      | "folder"
+      | "open"
+      | "new"
+      | RecentEntry
+      | { drop: DataTransferItem }
+      | { reselect: FileSystemFileHandle },
+  ): Promise<void> {
     if (pending.current) return;
-    const previous = typeof choice === "string" ? undefined : choice;
-    const isFolder =
-      choice === "folder" || previous?.handle.kind === "directory";
-    const canReplace = isFolder ? beginReplace() : undefined;
+    const drop =
+      typeof choice === "object" && "drop" in choice ? choice.drop : undefined;
+    const reselect =
+      typeof choice === "object" && "reselect" in choice
+        ? choice.reselect
+        : undefined;
+    const previous =
+      typeof choice === "object" && "handle" in choice ? choice : undefined;
+    const previousFile =
+      previous?.handle.kind === "file" ? previous.handle : undefined;
+    function offerFilePicker(message: string) {
+      if (!previousFile) return;
+      report(new Error(message), "", {
+        label: "Select File",
+        onClick: () => void chooseLatest.current({ reselect: previousFile }),
+      });
+    }
+    let isFolder = choice === "folder" || previous?.handle.kind === "directory";
+    let canReplace = isFolder ? beginReplace() : undefined;
     if (isFolder && !canReplace) return;
     interaction.current++;
     pending.current = true;
     setPicking(true);
     try {
+      const handle = drop ? await droppedHandle(drop) : previous?.handle;
+      if (drop && handle?.kind === "directory") {
+        isFolder = true;
+        canReplace = replacementGuard.current();
+        if (!canReplace) return;
+      }
       if (previous) {
         // Request within the user gesture, without waiting on IndexedDB.
         const permission = handlePermission(
@@ -126,6 +150,12 @@ export function useFilePickers({
           "requestPermission",
         );
         if (permission && (await permission) !== "granted") {
+          if (previousFile) {
+            offerFilePicker(
+              `Rusty no longer has access to ${previousFile.name}. Select it again to reopen it.`,
+            );
+            return;
+          }
           report(
             new Error(
               "Access was not granted. Try again or choose another item.",
@@ -137,57 +167,21 @@ export function useFilePickers({
       }
       if (canReplace) {
         const next =
-          previous?.handle.kind === "directory"
-            ? await openWorkspace(previous.handle)
+          handle?.kind === "directory"
+            ? await openWorkspace(handle)
             : await openNativeFolder();
-        let adopted = false;
-        try {
-          // Regranting access to the same saved folder can restore its tabs.
-          const history = await load();
-          const savedRoot = history.entries.find(
-            ({ id }) => id === history.activeFolder,
-          )?.handle;
-          const savedTabs =
-            savedRoot?.kind === "directory" &&
-            !workspace &&
-            (await savedRoot.isSameEntry(next.root).catch(() => false))
-              ? history.tabs
-              : undefined;
-          const entries = await resolveTabs(savedTabs, next, canReplace);
-          const applied = await restoreTabs(
-            entries,
-            savedTabs?.selected ?? "",
-            next,
-            canReplace,
-            () => {
-              replace(next);
-              adopted = true;
-            },
-          );
-          if (applied) remember(next.root, savedTabs);
-          else
-            report(
-              new Error(
-                "The current workspace changed while opening another folder. It is still open.",
-              ),
-              "",
-            );
-        } finally {
-          if (!adopted) next.dispose();
-        }
-      } else {
-        const entry =
-          previous?.handle.kind === "file"
-            ? await fileEntryForHandle(previous.handle, workspace, opened)
-            : choice === "open" || choice === "new"
-              ? await pickFile(choice, workspace, opened)
-              : undefined;
-        if (!entry) return;
-        // An unavailable remembered file can be removed without reopening the picker.
-        if (previous) await entry.handle.getFile();
-        if (!(await open(entry))) return;
-        if (entry.path.startsWith("/")) remember(entry.handle);
-        else if (choice === "new") refresh();
+        await adoptFolder(next, canReplace, !drop);
+      } else if (handle?.kind === "file") {
+        await openFile(
+          await fileEntryForHandle(handle, workspace, opened),
+          previous ? "recent" : "open",
+        );
+      } else if (choice === "new" || choice === "open" || reselect) {
+        const picker = choice === "new" ? "new" : "open";
+        await openFile(
+          await pickFile(picker, workspace, opened, reselect),
+          picker,
+        );
       }
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
@@ -197,11 +191,27 @@ export function useFilePickers({
         error.name === "NotFoundError"
       ) {
         forget(previous.id);
+        if (previousFile) {
+          offerFilePicker(
+            `${previousFile.name} is no longer in its previous location.`,
+          );
+          return;
+        }
         report(
           new Error(
             "This item is no longer available. Open it again from its new location.",
           ),
           "",
+        );
+        return;
+      }
+      if (
+        previousFile &&
+        error instanceof DOMException &&
+        ["NotAllowedError", "SecurityError"].includes(error.name)
+      ) {
+        offerFilePicker(
+          `Rusty no longer has access to ${previousFile.name}. Select it again to reopen it.`,
         );
         return;
       }
@@ -223,5 +233,17 @@ export function useFilePickers({
     replace();
   }
 
-  return { picking, choose, recent: recent.entries, close };
+  function clearRecent(kind: FileSystemHandleKind, ids?: string[]) {
+    if (kind === "directory" && !workspace) interaction.current++;
+    clear(kind, ids);
+  }
+
+  return {
+    picking,
+    choose,
+    recent: recent.entries,
+    close,
+    remember,
+    clearRecent,
+  };
 }

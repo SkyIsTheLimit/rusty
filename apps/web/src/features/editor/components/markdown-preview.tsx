@@ -1,7 +1,10 @@
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import { MarkdownLink } from "./markdown-link";
+import "@fontsource-variable/atkinson-hyperlegible-next";
+import "@fontsource-variable/atkinson-hyperlegible-next/wght-italic.css";
 import "./markdown-preview.css";
+
+import Markdown from "react-markdown";
+import { MarkdownLink } from "./markdown-link";
+import remarkGfm from "remark-gfm";
 
 const plugins = [remarkGfm];
 const components = { a: MarkdownLink };

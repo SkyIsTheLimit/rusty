@@ -30,8 +30,9 @@ export function useRecentWorkspace() {
   ) {
     queue.current = load().then(async (prior) => {
       const next = await change(prior);
-      setRecent(next);
+      // Reflect the completed write so an immediate reload keeps the change.
       await saveRecent(next).catch(() => undefined);
+      setRecent(next);
       return next;
     });
   }
@@ -77,6 +78,17 @@ export function useRecentWorkspace() {
     }));
   }
 
+  function clear(kind: FileSystemHandleKind, ids?: string[]) {
+    const scoped = ids && new Set(ids);
+    update((prior) => ({
+      ...prior,
+      entries: prior.entries.filter(
+        ({ id, handle }) => handle.kind !== kind || (scoped && !scoped.has(id)),
+      ),
+      activeFolder: kind === "directory" ? undefined : prior.activeFolder,
+    }));
+  }
+
   function closeFolder() {
     update((prior) => ({ entries: prior.entries }));
   }
@@ -99,5 +111,5 @@ export function useRecentWorkspace() {
     });
   }
 
-  return { recent, load, remember, forget, closeFolder, writeTabs };
+  return { recent, load, remember, forget, clear, closeFolder, writeTabs };
 }

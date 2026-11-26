@@ -1,21 +1,19 @@
-import { notifyError } from "@/lib/notify-error";
-import { requestWrite } from "@/lib/file-permissions";
 import type { Text } from "@codemirror/state";
-import { useEffect, useRef, useState } from "react";
+import type { EditorFileAccess, FileEntry } from "@rusty/core";
+import { useRef, useState } from "react";
+import { dirty, type EditorDocument } from "../utils/document";
+import type { DocumentStorage } from "./use-document-storage";
 
-import {
-  dirty,
-  readDocument,
-  type EditorDocument,
-} from "@/features/editor/utils/document";
-import {
-  createEditorFileAccess,
-  type EditorFileAccess,
-  type FileEntry,
-  type Workspace,
-} from "@rusty/core";
-
-export function useDocuments(workspace?: Workspace) {
+export function useDocuments(
+  storage: DocumentStorage,
+  {
+    confirmDiscard,
+    reportError,
+  }: {
+    confirmDiscard: (message: string) => boolean;
+    reportError: (error: unknown, fallback: string) => void;
+  },
+) {
   const [documents, setDocuments] = useState<EditorDocument[]>([]);
   const [selected, setSelected] = useState("");
   const [saving, setSaving] = useState(false);
@@ -23,32 +21,13 @@ export function useDocuments(workspace?: Workspace) {
   const editVersion = useRef(0);
   const selection = useRef(0);
   const busy = useRef(false);
-  const standalone = useRef<EditorFileAccess>(null);
-  useEffect(
-    () => () => {
-      standalone.current?.dispose();
-      standalone.current = null;
-    },
-    [],
-  );
-
   const active = documents.find(({ entry }) => entry.path === selected);
   const hasDirty = documents.some(dirty);
-
-  useEffect(() => {
-    if (!hasDirty) return;
-    const warn = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [hasDirty]);
 
   function beginReplace(action = "open another folder") {
     if (
       busy.current ||
-      (hasDirty && !window.confirm(`Discard unsaved changes and ${action}?`))
+      (hasDirty && !confirmDiscard(`Discard unsaved changes and ${action}?`))
     )
       return;
 
@@ -62,8 +41,7 @@ export function useDocuments(workspace?: Workspace) {
   }
 
   function reset() {
-    standalone.current?.dispose();
-    standalone.current = null;
+    storage.reset();
     generation.current++;
     selection.current++;
     setDocuments([]);
@@ -79,9 +57,7 @@ export function useDocuments(workspace?: Workspace) {
       return true;
     }
     try {
-      const access =
-        workspace ?? (standalone.current ??= createEditorFileAccess());
-      const opened = await readDocument(access, entry);
+      const opened = await storage.open(entry);
       if (generation.current !== version) return false;
       setDocuments((prior) =>
         prior.some((item) => item.entry.path === entry.path)
@@ -95,45 +71,28 @@ export function useDocuments(workspace?: Workspace) {
       return true;
     } catch (error) {
       if (version === generation.current && requested === selection.current) {
-        notifyError(error, "Could not open the file.");
+        reportError(error, "Could not open the file.");
       }
       return false;
     }
   }
 
-  async function restoreTabs(
+  function restoreTabs(
     entries: FileEntry[],
     preferred: string,
-    target: Workspace | undefined,
+    target: EditorFileAccess | undefined,
     isCurrent: () => boolean,
     beforeApply: () => void,
   ) {
-    if (!isCurrent()) return false;
-    const access =
-      target ?? (entries.length ? createEditorFileAccess() : undefined);
-    const restored: EditorDocument[] = [];
-    try {
-      for (const entry of entries) {
-        if (!isCurrent() || !access) break;
-        const document = await readDocument(access, entry).catch(
-          () => undefined,
-        );
-        if (document) restored.push(document);
-      }
-      if (!isCurrent()) return false;
-      if (!target && restored.length === 0) return true;
+    return storage.restore(entries, target, isCurrent, (restored) => {
       beforeApply();
-      if (!target && access) standalone.current = access;
       setDocuments(restored);
       setSelected(
         restored.find(({ entry }) => entry.path === preferred)?.entry.path ??
           restored[0]?.entry.path ??
           "",
       );
-      return true;
-    } finally {
-      if (!target && access && standalone.current !== access) access.dispose();
-    }
+    });
   }
 
   function change(path: string, draft: Text) {
@@ -159,7 +118,7 @@ export function useDocuments(workspace?: Workspace) {
     const document = documents[index];
     if (
       dirty(document) &&
-      !window.confirm(`Discard unsaved changes to ${document.entry.name}?`)
+      !confirmDiscard(`Discard unsaved changes to ${document.entry.name}?`)
     )
       return false;
     selection.current++;
@@ -185,7 +144,7 @@ export function useDocuments(workspace?: Workspace) {
         dirtyOthers.length === 1
           ? dirtyOthers[0].entry.name
           : `${dirtyOthers.length} other files`;
-      if (!window.confirm(`Discard unsaved changes to ${targets}?`))
+      if (!confirmDiscard(`Discard unsaved changes to ${targets}?`))
         return false;
     }
 
@@ -196,11 +155,10 @@ export function useDocuments(workspace?: Workspace) {
   }
 
   async function save() {
-    const access = workspace ?? standalone.current;
-    if (!access || !active || busy.current) return;
+    if (!active || busy.current) return;
     if (!dirty(active)) return;
     if (active.separator === null) {
-      notifyError(
+      reportError(
         new Error(
           "This file has mixed line endings and cannot be saved in place.",
         ),
@@ -213,14 +171,8 @@ export function useDocuments(workspace?: Workspace) {
     setSaving(true);
 
     try {
-      await requestWrite(active.entry.handle);
-      const snapshot = await access.save({
-        handle: active.entry.handle,
-        text: active.draft.toString(),
-        snapshot: active.snapshot,
-        separator: active.separator,
-        bom: active.bom,
-      });
+      const snapshot = await storage.save(active, active.separator);
+      if (!snapshot) return;
       setDocuments((prior) =>
         prior.map((item) =>
           item.entry === active.entry
@@ -234,7 +186,7 @@ export function useDocuments(workspace?: Workspace) {
         ),
       );
     } catch (error) {
-      notifyError(error, "Could not save. Your edits are still open.");
+      reportError(error, "Could not save. Your edits are still open.");
     } finally {
       busy.current = false;
       setSaving(false);
@@ -242,8 +194,8 @@ export function useDocuments(workspace?: Workspace) {
   }
 
   return {
-    workspace,
     documents,
+    hasDirty,
     selected,
     active,
     saving,

@@ -3,6 +3,7 @@
 :root[data-palette="amber-minimal"] {
   --background: #ffffff;
   --foreground: #262626;
+  --markdown-accent: #974a08;
   --card: #ffffff;
   --card-foreground: #262626;
   --popover: #ffffff;
@@ -44,6 +45,7 @@
 :root.dark[data-palette="amber-minimal"] {
   --background: #171717;
   --foreground: #e5e5e5;
+  --markdown-accent: #fbbf24;
   --card: #262626;
   --card-foreground: #e5e5e5;
   --popover: #262626;

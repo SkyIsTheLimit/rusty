@@ -1,8 +1,14 @@
 import type { ReactNode } from "react";
+import { Check } from "lucide-react";
 import { Menu } from "@base-ui/react/menu";
 import { Menubar } from "@base-ui/react/menubar";
 import { Separator } from "@base-ui/react/separator";
 import { EditorMenu, editorMenuItemStyle } from "./editor-menu";
+
+import { EditorSubmenu, type EditorSubmenuGroup } from "./editor-submenu";
+
+const shortcutStyle =
+  "shrink-0 font-sans text-xs whitespace-nowrap tracking-wider text-muted-foreground";
 
 type Item = {
   label: string;
@@ -12,13 +18,28 @@ type Item = {
   keys?: string;
 };
 
+type Checkbox = {
+  label: string;
+  checked: boolean;
+  setChecked: (checked: boolean) => void;
+  shortcut?: string;
+  keys?: string;
+};
+
+type Submenu = {
+  label: string;
+  groups: EditorSubmenuGroup[];
+  emptyLabel: string;
+  disabled?: boolean;
+};
+
 export function EditorMenubar({
   menus,
   extraMenu,
   leading,
   trailing,
 }: {
-  menus: { label: string; items: (Item | null)[] }[];
+  menus: { label: string; items: (Item | Submenu | Checkbox | null)[] }[];
   extraMenu?: ReactNode;
   leading?: ReactNode;
   trailing?: ReactNode;
@@ -31,7 +52,33 @@ export function EditorMenubar({
           {menus.map(({ label, items }) => (
             <EditorMenu key={label} label={label}>
               {items.map((item, index) =>
-                item ? (
+                item == null ? (
+                  <Separator key={index} className="my-1 h-px bg-border" />
+                ) : "groups" in item ? (
+                  <EditorSubmenu key={item.label} {...item} />
+                ) : "checked" in item ? (
+                  <Menu.CheckboxItem
+                    key={item.label}
+                    className={editorMenuItemStyle}
+                    checked={item.checked}
+                    onCheckedChange={item.setChecked}
+                    aria-keyshortcuts={item.keys}
+                    closeOnClick
+                  >
+                    {item.label}
+                    <span
+                      className="flex items-center gap-2"
+                      aria-hidden="true"
+                    >
+                      <Menu.CheckboxItemIndicator>
+                        <Check className="size-4" />
+                      </Menu.CheckboxItemIndicator>
+                      {item.shortcut && (
+                        <kbd className={shortcutStyle}>{item.shortcut}</kbd>
+                      )}
+                    </span>
+                  </Menu.CheckboxItem>
+                ) : (
                   <Menu.Item
                     key={item.label}
                     className={editorMenuItemStyle}
@@ -42,16 +89,11 @@ export function EditorMenubar({
                   >
                     {item.label}
                     {item.shortcut && (
-                      <kbd
-                        aria-hidden="true"
-                        className="text-xs text-muted-foreground"
-                      >
+                      <kbd aria-hidden="true" className={shortcutStyle}>
                         {item.shortcut}
                       </kbd>
                     )}
                   </Menu.Item>
-                ) : (
-                  <Separator key={index} className="my-1 h-px bg-border" />
                 ),
               )}
             </EditorMenu>

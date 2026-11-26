@@ -13,6 +13,7 @@ try {
       "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   });
   const page = await browser.newPage();
+  page.setDefaultTimeout(8000);
   await page.addInitScript(() => {
     window.showDirectoryPicker = () => navigator.storage.getDirectory();
   });
@@ -39,6 +40,10 @@ try {
   const switcher = page.getByRole("switch", { name: "Show Rendered" });
   const draft = [
     "# Unsaved guide",
+    "",
+    "Use `pnpm dev` locally.",
+    "",
+    "> Files stay on this device.",
     "",
     "| Kind | Value |",
     "| --- | --- |",
@@ -70,9 +75,11 @@ try {
 
   await switcher.click();
   await preview.getByRole("heading", { name: "Unsaved guide" }).waitFor();
-  const typography = await preview.evaluate((article) => {
+  const typography = await preview.evaluate(async (article) => {
+    await document.fonts.ready;
     const sample = document.createElement("div");
     sample.className = "max-w-prose";
+    sample.style.font = getComputedStyle(article).font;
     document.body.append(sample);
     try {
       return {
@@ -84,6 +91,14 @@ try {
           getComputedStyle(article.querySelector("h1")).fontSize,
         ),
         bodySize: parseFloat(getComputedStyle(article).fontSize),
+        fontLoaded: [...document.fonts].some(
+          ({ family, status }) =>
+            family.includes("Atkinson Hyperlegible Next") &&
+            status === "loaded",
+        ),
+        codeFamily: getComputedStyle(article.querySelector("pre code"))
+          .fontFamily,
+        pageFamily: getComputedStyle(document.body).fontFamily,
       };
     } finally {
       sample.remove();
@@ -93,6 +108,10 @@ try {
   assert.equal(typography.maxWidth, typography.expectedWidth);
   assert(typography.width < pane.width - 100);
   assert(typography.headingSize > typography.bodySize);
+  assert.equal(typography.bodySize, 17);
+  assert.equal(typography.fontLoaded, true);
+  assert.match(typography.codeFamily, /monospace/);
+  assert.doesNotMatch(typography.pageFamily, /Atkinson/);
 
   assert.equal(await preview.getByRole("table").count(), 1);
   assert.match(await preview.locator("pre > code").innerText(), /answer = 42/);
@@ -106,6 +125,111 @@ try {
       .getByRole("link", { name: "Documentation" })
       .getAttribute("rel"),
     "noopener noreferrer",
+  );
+  const palettes = [
+    ["Default", "default", "#934322", "#f1a77c"],
+    ["Catppuccin", "catppuccin", "#7626c6", "#cba6f7"],
+    ["Graphite", "graphite", "#365e61", "#a3c9cd"],
+    ["Amber Minimal", "amber-minimal", "#974a08", "#fbbf24"],
+  ];
+  for (const [label, palette, light, dark] of palettes) {
+    await page
+      .getByRole("menubar")
+      .getByRole("menuitem", { name: "Themes" })
+      .click();
+    const option = page.getByRole("menuitemradio", {
+      name: label,
+      exact: true,
+    });
+    await option.click();
+    if (await option.isVisible()) await page.keyboard.press("Escape");
+    await page.waitForFunction(
+      (value) => document.documentElement.dataset.palette === value,
+      palette,
+    );
+    for (const [mode, accent] of [
+      ["light", light],
+      ["dark", dark],
+    ]) {
+      await page.emulateMedia({ colorScheme: mode });
+      await page.waitForFunction(
+        (value) => document.documentElement.dataset.theme === value,
+        mode,
+      );
+      const colors = await preview.evaluate((article, expected) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 1;
+        const context = canvas.getContext("2d");
+        function rgb(color) {
+          context.clearRect(0, 0, 1, 1);
+          context.fillStyle = color;
+          context.fillRect(0, 0, 1, 1);
+          return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
+        }
+        function lightness(color) {
+          return rgb(color)
+            .map((channel) => channel / 255)
+            .map((channel) =>
+              channel <= 0.04045
+                ? channel / 12.92
+                : ((channel + 0.055) / 1.055) ** 2.4,
+            )
+            .reduce(
+              (sum, value, index) =>
+                sum + value * [0.2126, 0.7152, 0.0722][index],
+              0,
+            );
+        }
+        function contrast(foreground, background) {
+          const a = lightness(foreground),
+            b = lightness(background);
+          return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        }
+        const background =
+          getComputedStyle(article).getPropertyValue("--background");
+        const link = getComputedStyle(article.querySelector("a[href]"));
+        const quote = getComputedStyle(article.querySelector("blockquote"));
+        const code = getComputedStyle(article.querySelector("p code"));
+        return {
+          link: rgb(link.color),
+          expected: rgb(expected),
+          rule: rgb(quote.borderInlineStartColor),
+          decoration: link.textDecorationLine,
+          ratios: [
+            contrast(link.color, background),
+            contrast(quote.color, background),
+            contrast(code.color, code.backgroundColor),
+            contrast(
+              getComputedStyle(article.querySelector("p")).color,
+              background,
+            ),
+          ],
+        };
+      }, accent);
+      assert.deepEqual(
+        colors.link,
+        colors.expected,
+        label + " " + mode + " link",
+      );
+      assert.deepEqual(
+        colors.rule,
+        colors.expected,
+        label + " " + mode + " quote rule",
+      );
+      assert.match(colors.decoration, /underline/);
+      assert(
+        colors.ratios.every((value) => value >= 4.5),
+        label + " " + mode + ": " + colors.ratios,
+      );
+    }
+  }
+  assert.match(
+    await (
+      await page.request.get(
+        origin + "/licenses/atkinson-hyperlegible-next.txt",
+      )
+    ).text(),
+    /SIL Open Font License, Version 1.1/,
   );
   assert.deepEqual(unexpectedRequests, []);
 
@@ -125,7 +249,7 @@ try {
   assert.equal(await switcher.getAttribute("aria-checked"), "false");
   assert.match(await editor.innerText(), /Unsaved guide/);
   console.log(
-    "Markdown preview passed: live drafts, per-file switch, GFM table and code, source search, and no remote image requests.",
+    "Markdown preview passed: live drafts, per-file switch, GFM table and code, source search, local Atkinson and license, all eight palette contrast checks, and no third-party requests.",
   );
 } finally {
   await browser?.close();

@@ -5,62 +5,61 @@ import {
   type Workspace,
   type SearchScheduler,
   type SearchState,
-  type SearchMode,
 } from "@rusty/core";
 import type { EditorDocument } from "@/features/editor";
-export type SearchProps = {
-  workspace?: Workspace;
+export type LocalSearch = {
+  mode: "local";
   scheduler: SearchScheduler;
-  documents: EditorDocument[];
-  mode: SearchMode;
-  file?: EditorDocument;
+  file: EditorDocument;
 };
-export function useSearchSession({
-  workspace,
-  scheduler,
-  documents,
-  mode,
-  file,
-}: SearchProps) {
+
+export type WorkspaceSearch = {
+  mode: "content";
+  scheduler: SearchScheduler;
+  workspace: Workspace;
+  documents: EditorDocument[];
+};
+
+export function useSearchSession(target: LocalSearch | WorkspaceSearch) {
+  const { mode, scheduler } = target;
   const [query, setQuery] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [cancelled, setCancelled] = useState(false);
   const [result, setResult] = useState<{ key: string; state: SearchState }>();
   const versions =
     mode === "local"
-      ? file?.id + "." + file?.revision
-      : mode === "files"
-        ? documents.map((d) => d.id).join(",")
-        : documents.map((d) => d.id + "." + d.revision).join(",");
+      ? target.file.id + "." + target.file.revision
+      : target.documents.map((d) => d.id + "." + d.revision).join(",");
   const key = JSON.stringify([mode, versions, query, attempt]);
-  const entry = file?.entry,
-    revision = file?.revision,
-    documentId = file?.id;
+  const entry = mode === "local" ? target.file.entry : undefined;
+  const root = mode === "content" ? target.workspace.root : undefined;
   useEffect(() => {
-    if (!query || cancelled || (mode !== "local" && !workspace)) return;
+    if (!query || cancelled) return;
     // Pin this worker to the same document revisions as its result key.
-    const drafts = new Map(
-      (mode === "local" && file ? [file] : documents).map((doc) => [
-        doc.entry.path,
-        doc,
-      ]),
-    );
+    const draftDocuments =
+      target.mode === "local" ? [target.file] : target.documents;
+    const drafts = new Map(draftDocuments.map((doc) => [doc.entry.path, doc]));
+    const source =
+      target.mode === "local"
+        ? {
+            mode: target.mode,
+            file: target.file.entry,
+            draftLength: target.file.draft.length,
+            revision: target.file.revision,
+            documentId: target.file.id,
+          }
+        : {
+            mode: target.mode,
+            root: target.workspace.root,
+            openEntries: draftDocuments.map((doc) => doc.entry),
+          };
+    const session =
+      target.mode === "local" ? "file:" + target.file.id : "workspace";
     let stop: (() => void) | undefined;
     const timer = setTimeout(() => {
       stop = scheduler.start(
-        mode === "local" ? "file:" + documentId : "workspace",
-        {
-          mode,
-          query,
-          root: workspace?.root,
-          file: entry,
-          draftLength: file?.draft.length,
-          revision,
-          documentId,
-          openEntries: entry
-            ? undefined
-            : [...drafts.values()].map((doc) => doc.entry),
-        },
+        session,
+        { ...source, query },
         (path, offset, limit) => {
           const doc = drafts.get(path);
           if (!doc) return null;
@@ -90,17 +89,8 @@ export function useSearchSession({
       clearTimeout(timer);
       stop?.();
     };
-  }, [
-    scheduler,
-    workspace,
-    mode,
-    query,
-    key,
-    entry,
-    revision,
-    documentId,
-    cancelled,
-  ]);
+    // key reflects the identity and revision of every draft in the source.
+  }, [scheduler, query, key, entry, root, cancelled]);
   const state = !cancelled && result?.key === key ? result.state : emptySearch;
   return {
     query,
@@ -117,3 +107,5 @@ export function useSearchSession({
     },
   };
 }
+
+export type SearchSession = ReturnType<typeof useSearchSession>;

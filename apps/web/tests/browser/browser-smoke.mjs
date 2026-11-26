@@ -22,6 +22,7 @@ try {
   );
   // The browser dialog is stubbed; the worker uses real local file handles.
   await page.addInitScript(() => {
+    Object.defineProperty(navigator, "platform", { value: "MacIntel" });
     window.showDirectoryPicker = () => navigator.storage.getDirectory();
     window.showOpenFilePicker = async () => {
       const root = await navigator.storage.getDirectory();
@@ -172,6 +173,13 @@ try {
   await searchWorkspace.waitFor();
   assert.equal(await searchWorkspace.isEnabled(), false);
   assert.match(await searchWorkspace.textContent(), /⇧⌘F/);
+  const wordWrap = page.getByRole("menuitemcheckbox", {
+    name: "Word Wrap",
+    exact: true,
+  });
+  assert.equal(await wordWrap.getAttribute("aria-checked"), "true");
+  assert.equal(await wordWrap.getAttribute("aria-keyshortcuts"), "Alt+Z");
+  assert.match(await wordWrap.innerText(), /⌥Z/);
   await page.keyboard.press("Escape");
 
   const empty = page.locator('[data-slot="empty"]');
@@ -198,6 +206,8 @@ try {
     .locator('[data-slot="empty-icon"]')
     .boundingBox();
   assert(logoBox.y + logoBox.height <= folderIcon.y);
+  assert(logoBox.width > logoBox.height);
+  assert(Math.abs(logoBox.x - folderIcon.x) < 2);
   const startTitle = await empty
     .getByRole("heading", { name: "Open a file or folder" })
     .boundingBox();
@@ -205,8 +215,7 @@ try {
   const openFolderBox = await empty
     .getByRole("button", { name: "Open Folder", exact: true })
     .boundingBox();
-  assert(Math.abs(logoBox.x - folderIcon.x) < 2);
-  assert(Math.abs(logoBox.x - openFolderBox.x) < 2);
+  assert(Math.abs(folderIcon.x - openFolderBox.x) < 2);
 
   await page.emulateMedia({ colorScheme: "light" });
 
@@ -372,7 +381,11 @@ try {
       await writer.close();
     }
   });
-  await tree.getByRole("button", { name: "Refresh files" }).click();
+  await tree.getByRole("button", { name: "Explorer actions" }).click();
+  const explorerActions = page.getByRole("menu", { name: "Explorer actions" });
+  await explorerActions
+    .getByRole("menuitem", { name: "Refresh Files", exact: true })
+    .click();
   await tree.getByRole("button", { name: "example.rs", exact: true }).click();
   const token = (pattern) =>
     editor.locator(".cm-line span").filter({ hasText: pattern });
@@ -463,13 +476,113 @@ try {
   assert.equal(await closeOthers.isEnabled(), false);
   await tabMenu.getByRole("menuitem", { name: "Close", exact: true }).click();
   await keep.waitFor({ state: "hidden" });
+  const longLine = "A long line that needs to wrap across the editor. "
+    .repeat(32)
+    .trim();
+  await page.evaluate(async (text) => {
+    const root = await navigator.storage.getDirectory();
+    const file = await root.getFileHandle("wrapping.txt", { create: true });
+    const writable = await file.createWritable();
+    await writable.write(text);
+    await writable.close();
+  }, longLine);
+  await tree.getByRole("button", { name: "Explorer actions" }).click();
+  await page
+    .getByRole("menuitem", { name: "Refresh Files", exact: true })
+    .click();
+  await tree.getByRole("button", { name: "wrapping.txt", exact: true }).click();
+  const line = editor.locator(".cm-line").first();
+  await line.waitFor();
+  const wrappedHeight = (await line.boundingBox()).height;
+  await edit.click();
+  await wordWrap.waitFor();
+  const hints = await page
+    .getByRole("menu")
+    .locator("kbd")
+    .evaluateAll((labels) =>
+      labels.map((label) => {
+        const row = label.closest("[role^=menuitem]");
+        const style = getComputedStyle(label);
+        return {
+          text: label.textContent,
+          font: style.fontFamily,
+          menuFont: getComputedStyle(row).fontFamily,
+          spacing: parseFloat(style.letterSpacing),
+          right: label.getBoundingClientRect().right,
+        };
+      }),
+    );
+  assert.equal(hints.length, 3);
+  assert.equal(hints[0].text, "⌘F");
+  assert.match(hints[1].text, /^⇧⌘F/);
+  assert.equal(hints[2].text, "⌥Z");
+  assert(
+    hints.every(
+      ({ font, menuFont, spacing }) => font === menuFont && spacing > 0,
+    ),
+  );
+  assert(hints.every(({ right }) => Math.abs(right - hints[0].right) < 1));
+  assert.equal(await wordWrap.getAttribute("aria-checked"), "true");
+  await wordWrap.click();
+  await page.waitForFunction(() => {
+    const content = document.querySelector(".cm-content");
+    const scroller = document.querySelector(".cm-scroller");
+    return (
+      content &&
+      scroller &&
+      !content.classList.contains("cm-lineWrapping") &&
+      scroller.scrollWidth > scroller.clientWidth
+    );
+  });
+  assert((await line.boundingBox()).height < wrappedHeight);
+  assert.equal(await line.innerText(), longLine);
+  assert.equal(
+    await page.getByText("Unsaved changes", { exact: true }).count(),
+    0,
+  );
+
+  await page.reload();
+  await edit.click();
+  assert.equal(await wordWrap.getAttribute("aria-checked"), "false");
+  await page.keyboard.press("Escape");
+  if (!(await tree.isVisible())) await chooseMenu(page, "File", "Open Folder");
+  await tree.getByRole("button", { name: "wrapping.txt", exact: true }).click();
+  await line.waitFor();
+  assert((await line.boundingBox()).height < wrappedHeight);
+  await editor.focus();
+  const optionZ = () =>
+    editor.evaluate((element) =>
+      element.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Ω",
+          code: "KeyZ",
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+  assert.equal(
+    await optionZ(),
+    false,
+    "Option+Z must not type Ω into the file",
+  );
+  await page.waitForFunction(() =>
+    document.querySelector(".cm-content.cm-lineWrapping"),
+  );
+  assert((await line.boundingBox()).height > 30);
+  await editor.press("Alt+z");
+  await page.waitForFunction(
+    () => localStorage.getItem("rusty.wordWrap") === "false",
+  );
+  assert.equal(await line.innerText(), longLine);
   assert.deepEqual(errors, []);
   assert(
     requests.every(([method, url]) => method === "GET" && url.startsWith(base)),
   );
   assert(requests.some(([, url]) => /\.wasm(?:$|\?)/.test(url)));
   console.log(
-    "Browser smoke passed: File and Edit menus, shortcuts, standalone editing and save, new file, Explorer disclosure and icons, no uploads.",
+    "Browser smoke passed: File and Edit menus, shortcuts, standalone editing and save, new file, Explorer disclosure and icons, persisted word wrap, no uploads.",
   );
 } finally {
   await browser?.close();

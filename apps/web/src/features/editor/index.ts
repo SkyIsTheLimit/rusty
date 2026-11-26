@@ -3,14 +3,9 @@ export { EditorTabs } from "./components/editor-tabs";
 export { useDocuments } from "./hooks/use-documents";
 export { dirty, type EditorDocument, type EditorJump } from "./utils/document";
 
-export async function loadTextEditor() {
-  const { TextEditor } = await import("./components/text-editor");
-  return { default: TextEditor };
-}
-
-export { MarkdownSwitch } from "./components/markdown-switch";
-
-export async function loadMarkdownPreview() {
-  const { MarkdownPreview } = await import("./components/markdown-preview");
-  return { default: MarkdownPreview };
-}
+export { EditorDocumentView } from "./components/editor-document-view";
+export { EditorHistoryProvider } from "./components/editor-history-provider";
+export { useEditorPresentation } from "./hooks/use-editor-presentation";
+export { useWordWrap } from "./hooks/use-word-wrap";
+export { useDocumentStorage } from "./hooks/use-document-storage";
+export { useUnsavedWarning } from "./hooks/use-unsaved-warning";

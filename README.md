@@ -14,7 +14,7 @@
 
 Your files stay on your device.
 
-![Rusty in dark mode with its own repository open and matching.rs selected](./assets/rusty-dark.png)
+![Rusty in dark mode with the Rusty repository open, the Explorer filter visible, and matching.rs selected](./assets/rusty-dark.png)
 
 ## Run locally
 

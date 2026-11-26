@@ -5,7 +5,8 @@ import type { ThemePalette } from "@/lib/use-theme";
 import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { basicSetup } from "codemirror";
-import { useEffect, useRef } from "react";
+import { use, useEffect, useRef } from "react";
+import { EditorHistoryContext } from "./editor-history-provider";
 
 import type { Text } from "@codemirror/state";
 import type {
@@ -15,9 +16,9 @@ import type {
 
 type Props = {
   document: EditorDocument;
-  states: Map<number, EditorState>;
   dark: boolean;
   palette: ThemePalette;
+  wordWrap: boolean;
   change: (path: string, draft: Text) => void;
   save: () => void;
   cursor: (value: { line: number; column: number }) => void;
@@ -29,12 +30,13 @@ type Props = {
 const bindings = new Compartment();
 const appearance = new Compartment();
 const language = new Compartment();
+const wrapping = new Compartment();
 
 export function TextEditor({
   document,
-  states,
   dark,
   palette,
+  wordWrap,
   change,
   save,
   cursor,
@@ -42,6 +44,7 @@ export function TextEditor({
   jump,
   clearJump,
 }: Props) {
+  const history = use(EditorHistoryContext);
   const parent = useRef<HTMLDivElement>(null);
   const callbacks = useRef({ change, save, cursor, clearJump });
   callbacks.current = { change, save, cursor, clearJump };
@@ -76,7 +79,7 @@ export function TextEditor({
           reportCursor(update.state);
       }),
     ];
-    const cached = states.get(id);
+    const cached = history?.read(id);
     const state =
       cached ??
       EditorState.create({
@@ -87,7 +90,7 @@ export function TextEditor({
           appearance.of(editorAppearance(palette, dark)),
 
           EditorState.readOnly.of(document.separator === null),
-          EditorView.lineWrapping,
+          wrapping.of(wordWrap ? EditorView.lineWrapping : []),
           EditorView.contentAttributes.of({ "aria-label": "File contents" }),
           bindings.of(listeners),
         ],
@@ -98,17 +101,26 @@ export function TextEditor({
     if (cached) view.dispatch({ effects: bindings.reconfigure(listeners) });
     return () => {
       liveView.current = null;
-      states.set(id, view.state);
+      history?.write(id, view.state);
       view.destroy();
     };
     // Reuse CodeMirror's per-file state on tab switches, while saving live callbacks by ref.
-  }, [id, path, states]);
+  }, [id, path, history]);
 
   useEffect(() => {
     liveView.current?.dispatch({
       effects: appearance.reconfigure(editorAppearance(palette, dark)),
     });
   }, [id, dark, palette]);
+
+  useEffect(() => {
+    const view = liveView.current;
+    if (view && view.lineWrapping !== wordWrap) {
+      view.dispatch({
+        effects: wrapping.reconfigure(wordWrap ? EditorView.lineWrapping : []),
+      });
+    }
+  }, [id, wordWrap]);
 
   const filename = document.entry.name;
   useEffect(() => {

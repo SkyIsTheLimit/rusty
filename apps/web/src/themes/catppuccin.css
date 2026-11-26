@@ -2,6 +2,7 @@
 :root[data-palette="catppuccin"] {
   --background: #eff1f5;
   --foreground: #4c4f69;
+  --markdown-accent: #7626c6;
   --card: #ffffff;
   --card-foreground: #4c4f69;
   --popover: #ccd0da;
@@ -44,6 +45,7 @@
 :root.dark[data-palette="catppuccin"] {
   --background: #181825;
   --foreground: #cdd6f4;
+  --markdown-accent: #cba6f7;
   --card: #1e1e2e;
   --card-foreground: #cdd6f4;
   --popover: #45475a;
